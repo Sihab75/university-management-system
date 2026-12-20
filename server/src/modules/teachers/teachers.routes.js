@@ -29,6 +29,146 @@ function positiveId(value, label) {
   return parsed;
 }
 
+function marksId(value, label) {
+  if ((typeof value !== 'number' && typeof value !== 'string') ||
+      (typeof value === 'string' && !/^[1-9]\d*$/.test(value.trim()))) {
+    const error = new Error(`A valid ${label} is required`);
+    error.status = 400;
+    error.code = 'INVALID_ID';
+    throw error;
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > 4294967295) {
+    const error = new Error(`A valid ${label} is required`);
+    error.status = 400;
+    error.code = 'INVALID_ID';
+    throw error;
+  }
+  return parsed;
+}
+
+function marksValue(value, totalMarks) {
+  if ((typeof value !== 'number' && typeof value !== 'string') ||
+      (typeof value === 'string' && !/^\d+(?:\.\d{1,2})?$/.test(value.trim()))) {
+    const error = new Error('Marks must be a non-negative number with at most two decimal places');
+    error.status = 400;
+    error.code = 'INVALID_MARKS';
+    throw error;
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 9999.99 ||
+      Math.abs(parsed * 100 - Math.round(parsed * 100)) > 1e-8) {
+    const error = new Error('Marks must be between zero and 9999.99 with at most two decimal places');
+    error.status = 400;
+    error.code = 'INVALID_MARKS';
+    throw error;
+  }
+  if (totalMarks !== undefined && parsed > totalMarks) {
+    const error = new Error('Obtained marks cannot exceed total marks for the exam');
+    error.status = 400;
+    error.code = 'MARKS_EXCEED_TOTAL';
+    throw error;
+  }
+  return parsed;
+}
+
+function marksRequestError(status, message, code) {
+  const error = new Error(message);
+  error.status = status;
+  error.code = code;
+  return error;
+}
+
+function normalizeMarksSubmission(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw marksRequestError(400, 'A JSON object is required', 'INVALID_INPUT');
+  }
+  const allowed = ['course_id', 'semester_id', 'exam_type', 'records'];
+  const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
+  if (unknown.length) throw marksRequestError(400, `Fields are not accepted: ${unknown.join(', ')}`, 'INVALID_INPUT');
+  const courseId = marksId(body.course_id, 'course');
+  const semesterId = marksId(body.semester_id, 'semester');
+  if (typeof body.exam_type !== 'string' || !body.exam_type.trim() || body.exam_type.trim().length > 30) {
+    throw marksRequestError(400, 'A valid exam type is required', 'INVALID_EXAM');
+  }
+  if (!Array.isArray(body.records) || body.records.length === 0) {
+    throw marksRequestError(400, 'At least one student mark is required', 'EMPTY_MARKS');
+  }
+
+  const seen = new Set();
+  const records = body.records.map((record) => {
+    if (!record || typeof record !== 'object' || Array.isArray(record)) {
+      throw marksRequestError(400, 'Each mark record must be an object', 'INVALID_MARK_RECORD');
+    }
+    const unknownRecordFields = Object.keys(record).filter((key) => !['student_id', 'obtained_marks'].includes(key));
+    if (unknownRecordFields.length) {
+      throw marksRequestError(400, `Mark fields are not accepted: ${unknownRecordFields.join(', ')}`, 'INVALID_MARK_RECORD');
+    }
+    const studentId = marksId(record.student_id, 'student');
+    if (seen.has(studentId)) {
+      throw marksRequestError(400, 'A student may appear only once in a marks submission', 'DUPLICATE_STUDENT');
+    }
+    seen.add(studentId);
+    return { studentId, value: record.obtained_marks };
+  });
+  return { courseId, semesterId, examType: body.exam_type.trim(), records };
+}
+
+async function requireActiveMarksTeacher(executor, userId, lock = false) {
+  const [rows] = await executor.execute(`SELECT t.teacher_id,u.status
+    FROM teachers t
+    JOIN users u ON u.user_id=t.user_id
+    WHERE t.user_id=? LIMIT 1${lock ? ' FOR UPDATE' : ''}`, [userId]);
+  if (!rows.length) throw marksRequestError(404, 'Teacher profile not found', 'TEACHER_NOT_FOUND');
+  if (String(rows[0].status).toLowerCase() !== 'active') {
+    throw marksRequestError(403, 'Teacher account is inactive', 'INACTIVE_ACCOUNT');
+  }
+  return Number(rows[0].teacher_id);
+}
+
+async function requireMarksAssignment(executor, teacherId, courseId, semesterId, lock = false) {
+  const [rows] = await executor.execute(`SELECT sta.teacher_id
+    FROM section_teacher_assignments sta
+    JOIN sections sec ON sec.course_id=sta.course_id AND sec.semester_id=sta.semester_id
+    WHERE sta.course_id=? AND sta.semester_id=? AND sta.teacher_id=?
+    LIMIT 1${lock ? ' FOR UPDATE' : ''}`, [courseId, semesterId, teacherId]);
+  if (!rows.length) {
+    throw marksRequestError(403, 'Marks are available only for sections assigned to your Teacher profile', 'TEACHER_SECTION_NOT_ASSIGNED');
+  }
+}
+
+async function requireMarksExam(executor, courseId, semesterId, examType, lock = false) {
+  const [rows] = await executor.execute(`SELECT total_marks
+    FROM exams WHERE course_id=? AND semester_id=? AND exam_type=?${lock ? ' FOR UPDATE' : ''}`,
+  [courseId, semesterId, examType]);
+  if (!rows.length) throw marksRequestError(404, 'Exam not found for this course and semester', 'EXAM_NOT_FOUND');
+  return Number(rows[0].total_marks);
+}
+
+async function requireRegisteredStudent(executor, studentId, courseId, semesterId, lock = false) {
+  const [students] = await executor.execute(`SELECT student_id FROM students
+    WHERE student_id=? LIMIT 1${lock ? ' FOR UPDATE' : ''}`, [studentId]);
+  if (!students.length) throw marksRequestError(404, 'Student not found', 'STUDENT_NOT_FOUND');
+  const [rows] = await executor.execute(`SELECT student_id FROM course_registration
+    WHERE student_id=? AND course_id=? AND semester_id=? AND LOWER(status)='registered'
+    LIMIT 1${lock ? ' FOR UPDATE' : ''}`, [studentId, courseId, semesterId]);
+  if (!rows.length) {
+    throw marksRequestError(400, 'Student is not registered with Registered status for this course and semester', 'STUDENT_NOT_REGISTERED');
+  }
+}
+
+function sendMarksError(res, error, operation) {
+  if (error.status) return res.status(error.status).json({ message: error.message, code: error.code });
+  if (error.code === 'ER_DUP_ENTRY') {
+    return res.status(409).json({
+      message: 'Marks already exist for one or more students; existing records were not changed',
+      code: 'MARKS_ALREADY_SUBMITTED'
+    });
+  }
+  console.error(`${operation} teacher marks error:`, error);
+  return res.status(500).json({ message: `Unable to ${operation.toLowerCase()} teacher marks` });
+}
+
 function isoDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     const error = new Error('Attendance date must use YYYY-MM-DD format');
@@ -399,28 +539,222 @@ router.put('/attendance', async (_req, res) => {
   });
 });
 
-router.put('/marks', async (req, res) => {
-  const { course_id, semester_id } = req.body || {};
+router.get('/marks/sections', async (req, res) => {
   try {
-    const courseId = positiveId(course_id, 'course');
-    const semesterId = positiveId(semester_id, 'semester');
-    const [assignments] = await pool.query(`SELECT 1
+    const teacherId = await requireActiveMarksTeacher(pool, req.user.userId);
+    const [rows] = await pool.execute(`SELECT sec.course_id,sec.semester_id,c.code,c.title,
+        sem.name AS semester_name
       FROM section_teacher_assignments sta
-      JOIN teachers t ON t.teacher_id=sta.teacher_id
-      WHERE sta.course_id=? AND sta.semester_id=? AND t.user_id=? LIMIT 1`,
-    [courseId, semesterId, req.user.userId]);
-    if (!assignments.length) {
-      return res.status(403).json({
-        message: 'Marks entry is available only for explicitly assigned sections',
-        code: 'TEACHER_SECTION_NOT_ASSIGNED'
-      });
+      JOIN sections sec ON sec.course_id=sta.course_id AND sec.semester_id=sta.semester_id
+      JOIN courses c ON c.course_id=sec.course_id
+      JOIN semesters sem ON sem.semester_id=sec.semester_id
+      WHERE sta.teacher_id=?
+      ORDER BY sem.start_date DESC,c.code`, [teacherId]);
+    res.json(rows);
+  } catch (error) {
+    sendMarksError(res, error, 'Get');
+  }
+});
+
+router.get('/marks/exams', async (req, res) => {
+  try {
+    const courseId = marksId(req.query.course_id, 'course');
+    const semesterId = marksId(req.query.semester_id, 'semester');
+    const teacherId = await requireActiveMarksTeacher(pool, req.user.userId);
+    await requireMarksAssignment(pool, teacherId, courseId, semesterId);
+    const [rows] = await pool.execute(`SELECT exam_type,total_marks,
+        DATE_FORMAT(exam_date,'%Y-%m-%d') AS exam_date
+      FROM exams WHERE course_id=? AND semester_id=? ORDER BY exam_date,exam_type`,
+    [courseId, semesterId]);
+    res.json(rows);
+  } catch (error) {
+    sendMarksError(res, error, 'Get');
+  }
+});
+
+router.get('/marks/roster', async (req, res) => {
+  try {
+    const courseId = marksId(req.query.course_id, 'course');
+    const semesterId = marksId(req.query.semester_id, 'semester');
+    const examType = typeof req.query.exam_type === 'string' ? req.query.exam_type.trim() : '';
+    if (!examType || examType.length > 30) {
+      throw marksRequestError(400, 'A valid exam type is required', 'INVALID_EXAM');
     }
-    return res.status(503).json({
-      message: 'Marks entry workflow is not yet exposed as a Teacher bulk-update endpoint',
-      code: 'TEACHER_MARKS_WORKFLOW_PENDING'
+    const teacherId = await requireActiveMarksTeacher(pool, req.user.userId);
+    await requireMarksAssignment(pool, teacherId, courseId, semesterId);
+    const totalMarks = await requireMarksExam(pool, courseId, semesterId, examType);
+    const [sections] = await pool.execute(`SELECT c.code,c.title,sem.name AS semester_name
+      FROM sections sec
+      JOIN courses c ON c.course_id=sec.course_id
+      JOIN semesters sem ON sem.semester_id=sec.semester_id
+      WHERE sec.course_id=? AND sec.semester_id=?`,
+    [courseId, semesterId]);
+    const [students] = await pool.execute(`SELECT st.student_id,st.student_id_no,
+        u.name AS student_name,m.obtained_marks
+      FROM course_registration cr
+      JOIN students st ON st.student_id=cr.student_id
+      JOIN users u ON u.user_id=st.user_id
+      LEFT JOIN marks m ON m.course_id=cr.course_id AND m.semester_id=cr.semester_id
+        AND m.exam_type=? AND m.student_id=cr.student_id
+      WHERE cr.course_id=? AND cr.semester_id=? AND LOWER(cr.status)='registered'
+      ORDER BY st.student_id_no`, [examType, courseId, semesterId]);
+    res.json({
+      course: { course_id: courseId, code: sections[0].code, title: sections[0].title },
+      semester: { semester_id: semesterId, name: sections[0].semester_name },
+      exam: { exam_type: examType, total_marks: totalMarks },
+      students
     });
   } catch (error) {
-    return res.status(error.status || 400).json({ message: error.message, code: error.code || 'INVALID_INPUT' });
+    sendMarksError(res, error, 'Get');
+  }
+});
+
+router.get('/marks/summary', async (req, res) => {
+  try {
+    const courseId = marksId(req.query.course_id, 'course');
+    const semesterId = marksId(req.query.semester_id, 'semester');
+    const examType = typeof req.query.exam_type === 'string' ? req.query.exam_type.trim() : '';
+    if (!examType || examType.length > 30) {
+      throw marksRequestError(400, 'A valid exam type is required', 'INVALID_EXAM');
+    }
+    const teacherId = await requireActiveMarksTeacher(pool, req.user.userId);
+    await requireMarksAssignment(pool, teacherId, courseId, semesterId);
+    const totalMarks = await requireMarksExam(pool, courseId, semesterId, examType);
+    const [rows] = await pool.execute(`SELECT COUNT(DISTINCT cr.student_id) AS total_registered_students,
+        COUNT(m.student_id) AS submitted_marks_count,
+        AVG(m.obtained_marks) AS average_marks,
+        MAX(m.obtained_marks) AS highest_marks
+      FROM course_registration cr
+      LEFT JOIN marks m ON m.course_id=cr.course_id AND m.semester_id=cr.semester_id
+        AND m.exam_type=? AND m.student_id=cr.student_id
+      WHERE cr.course_id=? AND cr.semester_id=? AND LOWER(cr.status)='registered'`,
+    [examType, courseId, semesterId]);
+    const totalRegistered = Number(rows[0].total_registered_students);
+    const submitted = Number(rows[0].submitted_marks_count);
+    res.json({
+      total_registered_students: totalRegistered,
+      submitted_marks_count: submitted,
+      pending_marks_count: totalRegistered - submitted,
+      average_marks: rows[0].average_marks === null ? null : Number(rows[0].average_marks),
+      highest_marks: rows[0].highest_marks === null ? null : Number(rows[0].highest_marks),
+      total_examination_marks: totalMarks
+    });
+  } catch (error) {
+    sendMarksError(res, error, 'Get');
+  }
+});
+
+router.post('/marks', async (req, res) => {
+  let input;
+  try {
+    input = normalizeMarksSubmission(req.body);
+  } catch (error) {
+    return sendMarksError(res, error, 'Submit');
+  }
+
+  let connection;
+  let transactionStarted = false;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const teacherId = await requireActiveMarksTeacher(connection, req.user.userId, true);
+    await requireMarksAssignment(connection, teacherId, input.courseId, input.semesterId, true);
+    const totalMarks = await requireMarksExam(
+      connection, input.courseId, input.semesterId, input.examType, true
+    );
+
+    for (const record of input.records) {
+      record.obtainedMarks = marksValue(record.value, totalMarks);
+      await requireRegisteredStudent(
+        connection, record.studentId, input.courseId, input.semesterId, true
+      );
+    }
+
+    const studentIds = input.records.map((record) => record.studentId);
+    const placeholders = studentIds.map(() => '?').join(',');
+    const [existing] = await connection.execute(`SELECT student_id FROM marks
+      WHERE course_id=? AND semester_id=? AND exam_type=?
+        AND student_id IN (${placeholders}) FOR UPDATE`,
+    [input.courseId, input.semesterId, input.examType, ...studentIds]);
+    if (existing.length) {
+      throw marksRequestError(409, 'Marks already exist for one or more students; use Update Marks to change existing records', 'MARKS_ALREADY_SUBMITTED');
+    }
+
+    const valueGroups = input.records.map(() => '(?,?,?,?,?)').join(',');
+    const values = input.records.flatMap((record) => [
+      input.courseId, input.semesterId, input.examType, record.studentId, record.obtainedMarks
+    ]);
+    await connection.execute(`INSERT INTO marks
+      (course_id,semester_id,exam_type,student_id,obtained_marks) VALUES ${valueGroups}`, values);
+    await connection.commit();
+    transactionStarted = false;
+    res.status(201).json({
+      message: 'Marks submitted successfully',
+      course_id: input.courseId,
+      semester_id: input.semesterId,
+      exam_type: input.examType,
+      submitted_count: input.records.length
+    });
+  } catch (error) {
+    if (transactionStarted && connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error('Teacher marks rollback failed:', rollbackError);
+      }
+    }
+    sendMarksError(res, error, 'Submit');
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+router.put('/marks/:courseId/:semesterId/:examType/:studentId', async (req, res) => {
+  let connection;
+  let transactionStarted = false;
+  try {
+    const courseId = marksId(req.params.courseId, 'course');
+    const semesterId = marksId(req.params.semesterId, 'semester');
+    const studentId = marksId(req.params.studentId, 'student');
+    const examType = req.params.examType.trim();
+    if (!examType || examType.length > 30) {
+      throw marksRequestError(400, 'A valid exam type is required', 'INVALID_EXAM');
+    }
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) ||
+        Object.keys(req.body).length !== 1 || !Object.prototype.hasOwnProperty.call(req.body, 'obtained_marks')) {
+      throw marksRequestError(400, 'Only obtained_marks may be updated', 'INVALID_INPUT');
+    }
+
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const teacherId = await requireActiveMarksTeacher(connection, req.user.userId, true);
+    await requireMarksAssignment(connection, teacherId, courseId, semesterId, true);
+    const totalMarks = await requireMarksExam(connection, courseId, semesterId, examType, true);
+    const obtainedMarks = marksValue(req.body.obtained_marks, totalMarks);
+    await requireRegisteredStudent(connection, studentId, courseId, semesterId, true);
+    const [existing] = await connection.execute(`SELECT student_id FROM marks
+      WHERE course_id=? AND semester_id=? AND exam_type=? AND student_id=? FOR UPDATE`,
+    [courseId, semesterId, examType, studentId]);
+    if (!existing.length) throw marksRequestError(404, 'Mark record not found; submit new marks first', 'MARK_NOT_FOUND');
+    await connection.execute(`UPDATE marks SET obtained_marks=?
+      WHERE course_id=? AND semester_id=? AND exam_type=? AND student_id=?`,
+    [obtainedMarks, courseId, semesterId, examType, studentId]);
+    await connection.commit();
+    transactionStarted = false;
+    res.json({ message: 'Mark updated successfully', student_id: studentId, obtained_marks: obtainedMarks });
+  } catch (error) {
+    if (transactionStarted && connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error('Teacher mark update rollback failed:', rollbackError);
+      }
+    }
+    sendMarksError(res, error, 'Update');
+  } finally {
+    if (connection) connection.release();
   }
 });
 

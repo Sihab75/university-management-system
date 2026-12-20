@@ -447,6 +447,27 @@ tbody tr:hover td { background: #fafbfc; }
 .attendance-submit-row > span { color: #7d8999; font-size: 11px; }
 .attendance-success { display: flex; align-items: center; gap: 9px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid #cfe5d6; border-radius: 8px; background: #f1faf4; color: #326b4a; font-size: 12px; font-weight: 650; }
 .attendance-start-empty { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 58px; color: #8793a3; font-size: 12px; }
+.marks-controls { display: grid; grid-template-columns: minmax(240px,1.4fr) minmax(200px,1fr) auto; align-items: end; gap: 12px; padding: 16px 18px 12px; }
+.marks-controls label { display: flex; min-width: 0; flex-direction: column; gap: 6px; color: #3d4960; font-size: 11px; font-weight: 750; }
+.marks-controls select { width: 100%; min-width: 0; height: 40px; border: 1px solid #dfe4ea; border-radius: 7px; padding: 0 10px; background: #fff; color: #26344a; font: inherit; }
+.marks-controls select:focus { outline: 2px solid rgba(49,90,134,.25); border-color: #315a86; }
+.marks-controls > button { min-height: 40px; }
+.marks-controls select:disabled { background: #f3f5f8; color: #98a2af; }
+.marks-summary-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.marks-roster-head { flex-wrap: wrap; }
+.marks-roster-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #edf0f3; color: #7d8999; font-size: 11px; }
+.marks-search { display: flex; align-items: center; gap: 8px; width: min(360px,100%); height: 38px; padding: 0 10px; border: 1px solid #dfe4ea; border-radius: 7px; color: #8793a3; }
+.marks-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: #26344a; font: inherit; }
+.marks-entry-table { min-width: 850px; }
+.marks-entry-table th:last-child,
+.marks-entry-table td:last-child { width: 190px; }
+.marks-input { width: 125px; height: 36px; border: 1px solid #dfe4ea; border-radius: 6px; padding: 0 9px; color: #26344a; font: inherit; }
+.marks-input:focus { outline: 2px solid rgba(49,90,134,.25); border-color: #315a86; }
+.marks-status { display: inline-flex; align-items: center; border-radius: 999px; padding: 4px 9px; font-size: 10px; font-weight: 750; }
+.marks-status.submitted { background: #edf7f0; color: #36734e; }
+.marks-status.pending { background: #fff7e8; color: #8a6b27; }
+.marks-action-note { color: #8793a3; font-size: 10px; }
+.marks-roster-panel .attendance-submit-row { flex-wrap: wrap; }
 .course-offering-form { display: grid; grid-template-columns: repeat(4,minmax(150px,1fr)); gap: 14px; padding: 18px; }
 .course-offering-form label { display: flex; flex-direction: column; gap: 6px; color: #3d4960; font-size: 11px; font-weight: 750; }
 .course-offering-form select,
@@ -488,8 +509,10 @@ tbody tr:hover td { background: #fafbfc; }
   .teacher-profile-grid,
   .student-profile-grid,
   .attendance-summary-grid,
+  .marks-summary-grid,
   .finance-kpis { grid-template-columns: repeat(2,minmax(150px,1fr)); }
   .attendance-controls { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .marks-controls { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .student-list-filters { align-items: stretch; justify-content: flex-start; }
 }
 @media (max-width: 700px) {
@@ -500,8 +523,13 @@ tbody tr:hover td { background: #fafbfc; }
   .teacher-profile-grid,
   .student-profile-grid,
   .attendance-summary-grid,
+  .marks-summary-grid,
   .attendance-controls { grid-template-columns: 1fr; }
+  .marks-controls { grid-template-columns: 1fr; }
   .attendance-summary-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .marks-summary-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .marks-roster-toolbar { align-items: stretch; flex-direction: column; }
+  .marks-search { width: 100%; }
   .dashboard-kpi-grid,
   .dashboard-kpi-grid.academic-kpis,
   .finance-kpis { grid-template-columns: 1fr; }

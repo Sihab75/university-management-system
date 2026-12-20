@@ -9,6 +9,7 @@ import AssessmentManagementPage from './pages/admin/AssessmentManagementPage';
 import Phase6ManagementPage from './pages/admin/Phase6ManagementPage';
 import StudentServicesPage from './pages/student/StudentServicesPage';
 import TeacherAttendancePage from './pages/teacher/AttendancePage';
+import TeacherMarksEntryPage from './pages/teacher/MarksEntryPage';
 import LabEquipmentPage, { LabEquipmentInventory } from './pages/LabEquipmentPage';
 import {
   LayoutDashboard, Users, GraduationCap, BookOpen, CalendarDays, ClipboardCheck,
@@ -112,7 +113,7 @@ const navByRole = {
     ['Hostels',Building2],['Transport',Bus],['Laboratory',FlaskConical],['Account Settings',KeyRound]
   ],
   Student: [['Overview',LayoutDashboard],['Profile',UserRound],['Course Offerings',CalendarCheck],['Course Registration',BookOpen],['Courses',BookOpen],['Schedule',CalendarDays],['Attendance',ClipboardCheck],['Examination Schedule',CalendarDays],['Results',Award],['Finance',WalletCards],['Library',Library],['Hostel',Building2],['Transport',Bus],['Laboratory',FlaskConical],['Account Settings',KeyRound]],
-  Teacher: [['Overview',LayoutDashboard],['My Teaching',BookOpen],['Attendance',ClipboardCheck],['Profile',UserRound],['Department Courses',BookOpen],['Department Schedule',CalendarDays],['Department Sections',BookOpen],['Laboratory',FlaskConical],['Account Settings',KeyRound]]
+  Teacher: [['Overview',LayoutDashboard],['My Teaching',BookOpen],['Attendance',ClipboardCheck],['Marks Entry',Award],['Profile',UserRound],['Department Courses',BookOpen],['Department Schedule',CalendarDays],['Department Sections',BookOpen],['Laboratory',FlaskConical],['Account Settings',KeyRound]]
 };
 
 const academicModuleByNav = {
@@ -159,7 +160,7 @@ const navSectionsByRole = {
     { label: 'System', items: ['Account Settings'] }
   ],
   Teacher: [
-    { label: 'Teaching Workspace', items: ['Overview', 'My Teaching', 'Attendance', 'Profile'] },
+    { label: 'Teaching Workspace', items: ['Overview', 'My Teaching', 'Attendance', 'Marks Entry', 'Profile'] },
     { label: 'Department Information', items: ['Department Courses', 'Department Schedule', 'Department Sections'] },
     { label: 'Campus Services', items: ['Laboratory'] },
     { label: 'System', items: ['Account Settings'] }
@@ -562,6 +563,7 @@ function TeacherDashboard() {
     if(active==='Account Settings') return <AccountSettings/>;
     if(active==='My Teaching') return <TeachingAssignmentNotice/>;
     if(active==='Attendance') return <TeacherAttendancePage/>;
+    if(active==='Marks Entry') return <TeacherMarksEntryPage/>;
     if(active==='Profile') return <TeacherProfilePage/>;
     if(active==='Department Courses') return <TeacherDirectoryPage name={active} endpoint="department/courses"/>;
     if(active==='Department Schedule') return <TeacherDirectoryPage name={active} endpoint="department/schedules"/>;
